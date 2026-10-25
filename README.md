@@ -24,7 +24,7 @@ metadata and configured input mappings.
 | Library | All games, collection filter, title/recent sort, title search, four- or five-column grid |
 | Favorites | The same browsing tools restricted to favorite games |
 | Game details | Description, artwork, metadata, play time, Play and favorite toggle |
-| Search | Controller on-screen keyboard and printable keyboard input |
+| Search | QWERTY lowercase/uppercase/symbol views, quick Delete, live match count and physical typing |
 | Preferences | Reduced/standard navigation motion, grid density and featured artwork toggle |
 
 The theme remembers preferences and selected game identity through Pegasus memory.
@@ -84,6 +84,30 @@ hints use the bound key names after a keyboard action.
 On Home, Up from recent games reaches Play/Details. Left/right chooses an action;
 Up again reaches tabs, and Down returns to recent games. Pointer users can click
 artwork for details, use the action buttons, and select/double-click cards.
+
+### Search keyboard
+
+The keyboard uses Dukkan's three four-row layouts: lowercase QWERTY, uppercase
+QWERTY and symbols. Digits, Space, Delete, Clear and Done are available on screen.
+Opening search starts in lowercase and retains the previous query. Moving at a
+row edge stays in that row; changing layouts retains the selected key position.
+
+| While searching | Behavior |
+| --- | --- |
+| D-pad / arrows | Choose a key |
+| Accept (normally A) / Enter | Type the selected key |
+| Filters (normally Y) / Tab | Cycle lowercase, uppercase and symbols |
+| Details (normally X) / Backspace | Delete the last character |
+| Back (normally B), Start, Escape or Done | Apply the query and return to results |
+| Pointer | Choose keys; click the layout indicator to change layouts |
+
+Face-button shortcuts and hints follow Pegasus's configured roles. Ordinary
+physical letters, including F/I/Q/E, remain text while searching. Control/Alt/Meta
+chords do not enter text. The existing 80 UTF-16-unit query limit remains.
+The live count respects the current system filter and Favorites scope.
+Back now finishes the search, matching Dukkan; Clear followed by Done removes
+the search filter. Search key labels and hint text use the normal UI font so
+they remain readable even when a bundled monospace asset is damaged.
 
 ## Integration
 

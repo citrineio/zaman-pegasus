@@ -4,6 +4,7 @@ Row {
     id: legend
     property var brand
     property var entries: []
+    property string keyFont: brand ? brand.mono : "Sans Serif"
     spacing: 24
     height: 36
     Repeater {
@@ -27,7 +28,7 @@ Row {
                 visible: modelData.kind === "key" || modelData.kind === "arrows"
                 text: modelData.text || ""
                 anchors.verticalCenter: parent.verticalCenter
-                font.family: legend.brand.mono; font.pixelSize: 18
+                font.family: legend.keyFont; font.pixelSize: 18
                 color: legend.brand.gold
             }
             Text {

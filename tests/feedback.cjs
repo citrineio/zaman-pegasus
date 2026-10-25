@@ -32,6 +32,16 @@ assert(hints.forState(state,'details').some(x=>x.text==='Esc' && x.label==='Back
 state.controllerHints=true;state.keyboardIndex=1;
 assert(hints.forState(state,'search').some(x=>x.label==='Search'));
 assert(!hints.forState(state,'search').some(x=>x.kind==='shoulder'));
+let search = hints.forState(state,'search');
+assert(search.some(x=>x.label==='Delete' && x.face==='north'), 'Delete follows remapped Details');
+assert(search.some(x=>x.label==='Change keyboard' && x.face==='west'), 'view follows remapped Filters');
+assert(search.some(x=>x.label==='Done' && x.face==='east'));
+assert(search.some(x=>x.label==='Done' && x.text==='Start'));
+state.controllerHints=false;
+search=hints.forState(state,'search');
+assert(search.some(x=>x.label==='Delete' && x.text==='Backspace'));
+assert(search.some(x=>x.label==='Change keyboard' && x.text==='Tab'));
+assert(!search.some(x=>x.text==='Start'), 'physical keyboard hints omit controller-only Start');
 const game={assets:{screenshot:'https://dl.flathub.org/shot.png', logo:'logo.png', boxFront:'logo.png'}};
 let candidates=art.artwork(game,['background','screenshot','logo','boxFront']);
 assert.equal(candidates.length,2);

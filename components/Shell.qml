@@ -31,11 +31,26 @@ FocusScope {
     property int detailAction: 0
     property int pickerIndex: 0
     property int keyboardIndex: 0
+    property int keyboardView: 0 // lower | upper | symbols, as in Dukkan
     property string draftQuery: ""
     property bool launching: false
     property string notice: ""
     property string clock: Qt.formatTime(new Date(), "hh:mm")
-    property var keyboard: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".split("").concat(["SPACE", "DELETE", "CLEAR", "DONE"])
+    readonly property var keyRows: keyboardView === 2 ? [
+        ["!","@","#","$","%","^","&","*","(",")"],
+        ["-","_","=","+","[","]","{","}","\\","⌫"],
+        [";",":","'","\"",",",".","<",">","/","?"],
+        ["`","~","|","0","1","2","3","SPACE","CLEAR","DONE"]
+    ] : [
+        keyboardView === 1 ? ["Q","W","E","R","T","Y","U","I","O","P"] : ["q","w","e","r","t","y","u","i","o","p"],
+        keyboardView === 1 ? ["A","S","D","F","G","H","J","K","L","⌫"] : ["a","s","d","f","g","h","j","k","l","⌫"],
+        keyboardView === 1 ? ["Z","X","C","V","B","N","M","1","2","3"] : ["z","x","c","v","b","n","m","1","2","3"],
+        ["4","5","6","7","8","9","0","SPACE","CLEAR","DONE"]
+    ]
+    readonly property string keyboardViewLabel: keyboardView === 0 ? "lowercase" : keyboardView === 1 ? "UPPERCASE" : "symbols"
+    readonly property var keyboard: [].concat(keyRows[0], keyRows[1], keyRows[2], keyRows[3])
+    readonly property int searchMatchCount: modal === "search"
+        ? Library.filter(games, collectionName, page === 2, draftQuery, sortMode).length : 0
     readonly property int columns: compact ? 5 : 4
     readonly property var currentGame: page === 0 ? (homeGames[homeIndex] || null) : (filteredGames[gameIndex] || null)
     readonly property string selectedIdentity: Library.identity(currentGame)
@@ -122,14 +137,43 @@ FocusScope {
         game.favorite = !game.favorite;
         filterGames(keep); save();
     }
-    function openSearch() { draftQuery = query; keyboardIndex = 0; modal = "search"; }
-    function applySearch() { query = draftQuery; gameIndex = 0; filterGames(""); modal = ""; if (page === 0 || page === 3) page = 1; zone = "grid"; save(); }
+    function openSearch() { draftQuery = query; keyboardIndex = 0; keyboardView = 0; modal = "search"; forceActiveFocus(); }
+    function applySearch() { query = draftQuery; gameIndex = 0; if (page === 0 || page === 3) page = 1; filterGames(""); modal = ""; zone = "grid"; save(); forceActiveFocus(); }
+    function cycleKeyboardView() { keyboardView = (keyboardView + 1) % 3; }
+    function deleteSearchCharacter() {
+        // Delete a complete UTF-16 character when a physical keyboard supplied it.
+        var length = draftQuery.length;
+        if (!length) return;
+        var last = draftQuery.charCodeAt(length - 1);
+        var previous = length > 1 ? draftQuery.charCodeAt(length - 2) : 0;
+        var pair = last >= 0xDC00 && last <= 0xDFFF && previous >= 0xD800 && previous <= 0xDBFF;
+        draftQuery = draftQuery.slice(0, length - (pair ? 2 : 1));
+    }
+    function appendSearchText(text) {
+        if (text && draftQuery.length + text.length <= 80) draftQuery += text;
+    }
     function typeKey(index) {
         var key = keyboard[index];
         if (key === "DONE") applySearch();
-        else if (key === "DELETE") draftQuery = draftQuery.slice(0, -1);
+        else if (key === "⌫") deleteSearchCharacter();
         else if (key === "CLEAR") draftQuery = "";
-        else if (draftQuery.length < 80) draftQuery += key === "SPACE" ? " " : key;
+        else if (key !== undefined) appendSearchText(key === "SPACE" ? " " : key);
+    }
+    function handleSearchInput(event) {
+        var controller = event.key >= 0x100000 && event.key <= 0x10000c;
+        if (backend.keys.isCancel(event) || event.key === Qt.Key_Escape || event.key === 0x10000b) {
+            if (!event.isAutoRepeat) applySearch();
+        } else if (backend.keys.isAccept(event)) {
+            if (!event.isAutoRepeat) typeKey(keyboardIndex);
+        } else if (event.key === Qt.Key_Backspace || (controller && backend.keys.isDetails(event))) {
+            deleteSearchCharacter();
+        } else if (event.key === Qt.Key_Tab || (controller && backend.keys.isFilters(event))) {
+            if (!event.isAutoRepeat) cycleKeyboardView();
+        } else if (!controller && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+                   && event.text && !/[\x00-\x1f\x7f]/.test(event.text)) {
+            appendSearchText(event.text);
+        }
+        // Keep all search input inside this modal, including bound tab actions.
     }
     function openPicker() {
         pickerIndex = 0;
@@ -169,13 +213,18 @@ FocusScope {
         else launch(currentGame);
     }
     function cancel() {
-        if (modal) modal = "";
+        if (modal === "search") applySearch();
+        else if (modal) modal = "";
         else if (zone !== "nav") zone = "nav";
         else if (page !== 0) switchPage(0);
     }
     function move(dx, dy) {
         if (modal === "search") {
-            keyboardIndex = Math.max(0, Math.min(keyboard.length - 1, keyboardIndex + dx + dy * 10));
+            var row = Math.floor(keyboardIndex / 10);
+            var column = keyboardIndex % 10;
+            row = Math.max(0, Math.min(keyRows.length - 1, row + dy));
+            column = Math.max(0, Math.min(keyRows[row].length - 1, column + dx));
+            keyboardIndex = row * 10 + column;
         } else if (modal === "collections") {
             pickerIndex = Math.max(0, Math.min(collections.length, pickerIndex + dy));
             picker.positionViewAtIndex(pickerIndex, ListView.Contain);
@@ -223,13 +272,12 @@ FocusScope {
         else if (event.key === Qt.Key_Right) move(1, 0);
         else if (event.key === Qt.Key_Up) move(0, -1);
         else if (event.key === Qt.Key_Down) move(0, 1);
+        else if (modal === "search") handleSearchInput(event);
         else if (backend.keys.isAccept(event)) { if (!event.isAutoRepeat) accept(); }
         else if (backend.keys.isCancel(event)) {
             if (!modal && zone === "nav" && page === 0) event.accepted = false;
             else if (!event.isAutoRepeat) cancel();
         }
-        else if (modal === "search" && event.key === Qt.Key_Backspace) draftQuery = draftQuery.slice(0, -1);
-        else if (modal === "search" && event.text && event.text.length === 1 && event.text.charCodeAt(0) >= 32 && draftQuery.length < 80) draftQuery += event.text;
         else if (backend.keys.isDetails(event) && !modal && page !== 3) { if (!event.isAutoRepeat) showDetails(currentGame); }
         else if (backend.keys.isFilters(event) && !modal) { if (!event.isAutoRepeat) openSearch(); }
         else if (backend.keys.isNextPage(event) && !modal) { if (!event.isAutoRepeat) switchPage(page + 1); }
@@ -527,25 +575,34 @@ FocusScope {
             MouseArea { anchors.fill: parent }
             
             Text { x: 76; y: 63; text: "Find your next game."; font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 42; color: palette.ivory }
-            Text { x: 78; y: 150; text: "SEARCH YOUR LIBRARY"; font.family: palette.mono; font.pixelSize: 16; color: palette.gold }
+            Text { x: 78; y: 150; text: "SEARCH YOUR LIBRARY"; font.family: palette.body; font.pixelSize: 16; color: palette.gold }
+            ActionButton {
+                objectName: "keyboardViewButton"
+                brand: palette; x: parent.width - 416; y: 123; width: 340; height: 64
+                label: shell.keyboardViewLabel + "  ↻"
+                onActivated: { shell.cycleKeyboardView(); shell.forceActiveFocus(); }
+            }
             SelectionSurface {
                 brand: palette
                 x: 76; y: 232; width: parent.width - 152; height: 102; border.color: palette.gold
-                Text { x: 30; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 60; text: shell.draftQuery || "Enter a game title…"; elide: Text.ElideLeft; font.family: palette.body; font.pixelSize: 39; color: shell.draftQuery ? palette.ivory : palette.muted }
+                Text { x: 30; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 60; text: shell.draftQuery ? shell.draftQuery + "│" : "Enter a game title…"; elide: Text.ElideLeft; font.family: palette.body; font.pixelSize: 39; color: shell.draftQuery ? palette.ivory : palette.muted }
             }
+            Text { x: 78; y: 354; text: shell.searchMatchCount + (shell.searchMatchCount === 1 ? " game matches" : " games match") + (shell.page === 2 ? " in your favorites" : " in your library"); font.family: palette.body; font.pixelSize: 22; color: palette.muted }
             Grid {
-                x: 76; y: 383; columns: 10; spacing: 16
+                id: searchKeyboard
+                objectName: "searchKeyboard"
+                x: 76; y: 407; columns: 10; spacing: 16
                 Repeater {
                     model: shell.keyboard
                     delegate: SelectionSurface {
                         brand: palette; selected: index === shell.keyboardIndex
-                        width: (canvas.width - 152 - 144) / 10; height: 103
-                        Text { anchors.centerIn: parent; text: modelData; font.family: palette.mono; font.pixelSize: modelData.length > 1 ? 21 : 32; color: index === shell.keyboardIndex ? palette.selectedText : palette.text }
-                        MouseArea { anchors.fill: parent; onClicked: { shell.keyboardIndex = index; shell.typeKey(index); } }
+                        width: (canvas.width - 152 - 144) / 10; height: 94
+                        Text { anchors.centerIn: parent; text: modelData; font.family: palette.body; font.pixelSize: modelData.length > 1 ? 21 : 32; color: index === shell.keyboardIndex ? palette.selectedText : palette.text }
+                        MouseArea { anchors.fill: parent; onClicked: { shell.keyboardIndex = index; shell.forceActiveFocus(); shell.typeKey(index); } }
                     }
                 }
             }
-            NavigationLegend { x: 76; y: parent.height - 72; brand: palette; entries: Hints.forState(shell, "search") }
+            NavigationLegend { x: 76; y: parent.height - 72; brand: palette; keyFont: palette.body; entries: Hints.forState(shell, "search") }
         }
         SelectionSurface {
             brand: palette; selected: true

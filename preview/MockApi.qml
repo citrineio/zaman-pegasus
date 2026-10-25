@@ -20,12 +20,13 @@ QtObject {
         property var filters: [{key: 0x100003, modifiers: 0}, {key: Qt.Key_F, modifiers: 0, label: "F"}]
         property var prevPage: [{key: 0x100004, modifiers: 0}, {key: Qt.Key_Q, modifiers: 0, label: "Q"}]
         property var nextPage: [{key: 0x100007, modifiers: 0}, {key: Qt.Key_E, modifiers: 0, label: "E"}]
-        function isAccept(e) { return e.key === Qt.Key_Return || e.key === Qt.Key_Enter; }
-        function isCancel(e) { return e.key === Qt.Key_Escape; }
-        function isDetails(e) { return e.key === Qt.Key_I; }
-        function isFilters(e) { return e.key === Qt.Key_F; }
-        function isNextPage(e) { return e.key === Qt.Key_E; }
-        function isPrevPage(e) { return e.key === Qt.Key_Q; }
+        function matches(list, e) { return list.some(function(k) { return k.key === e.key && k.modifiers === e.modifiers; }); }
+        function isAccept(e) { return matches(accept, e) || e.key === Qt.Key_Enter; }
+        function isCancel(e) { return matches(cancel, e); }
+        function isDetails(e) { return matches(details, e); }
+        function isFilters(e) { return matches(filters, e); }
+        function isNextPage(e) { return matches(nextPage, e); }
+        function isPrevPage(e) { return matches(prevPage, e); }
         function isPageUp(e) { return e.key === Qt.Key_PageUp; }
         function isPageDown(e) { return e.key === Qt.Key_PageDown; }
     }
