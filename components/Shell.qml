@@ -15,12 +15,25 @@ FocusScope {
     property int gameIndex: 0
     property int toolbarIndex: 0
     property int settingIndex: 0
+    readonly property var libraryTools: [
+        {kind: "transfer", label: "Transfer Games", detail: "Receive games and review pending imports"},
+        {kind: "scrape", label: "Artwork Lookup", detail: "Find covers, screenshots and game information"}
+    ]
     property string collectionName: ""
     property string query: ""
     property int sortMode: 0
     property bool reducedMotion: true
     property bool compact: false
     property bool artworkEnabled: true
+    property string homeMediaStyle: "marquee"
+    property string libraryMediaStyle: "cover"
+    // One theme, three presentations. Selection and game actions remain shared.
+    property string layoutMode: "console"
+    readonly property bool consoleLayout: layoutMode === "console"
+    readonly property bool shelfLayout: layoutMode === "shelf"
+    readonly property bool modernLayout: layoutMode !== "classic"
+    property int shortcutIndex: 0
+    readonly property int displayPreferenceCount: 6
     property var games: []
     property var collections: []
     property var homeGames: []
@@ -29,6 +42,25 @@ FocusScope {
     property string modal: ""
     property var detailGame: null
     property int detailAction: 0
+    readonly property var detailManagement: managementTarget(detailGame)
+    readonly property bool detailCanMove: storageInfo.canMove
+    property bool detailOptionsOpen: false
+    property int detailOptionIndex: 0
+    readonly property var detailOptions: {
+        var options = [];
+        if (detailCanMove) options.push({kind: "move", label: "Move to another storage", destructive: false});
+        if (detailManagement) options.push({kind: "manage", label: detailManagement.kind === "rom" ? "Delete ROM" : "Manage installation", destructive: detailManagement.kind === "rom"});
+        return options;
+    }
+    readonly property int detailActionMax: detailOptions.length ? 2 : 1
+    onDetailOptionsChanged: {
+        // Inventory changes must not silently move focus from Move to Delete.
+        detailOptionIndex = 0;
+        if (detailOptionsOpen) detailOptionsOpen = false;
+        detailAction = Math.min(detailAction, detailActionMax);
+    }
+    readonly property string managedRomPrefix: "/srv/zaman/roms/"
+    readonly property string gameManagementKey: "@@PRESERVE_LOCAL_GAME_MANAGEMENT_KEY@@"
     property int pickerIndex: 0
     property int keyboardIndex: 0
     property int keyboardView: 0 // lower | upper | symbols, as in Dukkan
@@ -54,7 +86,8 @@ FocusScope {
     readonly property int columns: compact ? 5 : 4
     readonly property var currentGame: page === 0 ? (homeGames[homeIndex] || null) : (filteredGames[gameIndex] || null)
     readonly property string selectedIdentity: Library.identity(currentGame)
-    Brand { id: palette }
+    Brand { id: palette; consoleStyle: shell.modernLayout }
+    StorageInfo { id: storageInfo; objectName: "gameStorageInfo"; active: shell.modal === "details"; game: shell.detailGame }
     Timer { interval: 60000; running: shell.visible; repeat: true; onTriggered: shell.clock = Qt.formatTime(new Date(), "hh:mm") }
     Timer { id: launchGuard; interval: 1400; onTriggered: shell.launching = false }
     Timer { id: noticeTimer; interval: 4000; onTriggered: shell.notice = "" }
@@ -79,7 +112,7 @@ FocusScope {
         var recent = Library.recent(games);
         hasRecent = recent.length > 0;
         homeGames = (hasRecent ? recent : games.slice().sort(Library.titleOrder)).slice(0, 20);
-        homeIndex = Math.max(0, Math.min(homeIndex, homeGames.length - 1));
+        homeIndex = Math.max(0, Math.min(homeIndex, modernLayout ? homeGames.length : Math.max(0, homeGames.length - 1)));
         filterGames(keep);
     }
     function filterGames(keep) {
@@ -92,7 +125,8 @@ FocusScope {
         backend.memory.set("zaman.v1", {
             page: page, collection: collectionName, query: query, sort: sortMode,
             identity: Library.identity(currentGame), homeIndex: homeIndex, gameIndex: gameIndex,
-            reducedMotion: reducedMotion, compact: compact, artworkEnabled: artworkEnabled
+            reducedMotion: reducedMotion, compact: compact, artworkEnabled: artworkEnabled, layout: layoutMode,
+            homeMedia: homeMediaStyle, libraryMedia: libraryMediaStyle
         });
     }
     function restore() {
@@ -101,6 +135,9 @@ FocusScope {
             page = Math.max(0, Math.min(3, Number(m.page) || 0));
             collectionName = m.collection || ""; query = m.query || ""; sortMode = m.sort === 1 ? 1 : 0;
             homeIndex = Number(m.homeIndex) || 0; gameIndex = Number(m.gameIndex) || 0;
+            layoutMode = m.layout === "classic" || m.layout === "shelf" ? m.layout : "console";
+            homeMediaStyle = Library.normalizeMediaStyle(m.homeMedia, "marquee");
+            libraryMediaStyle = Library.normalizeMediaStyle(m.libraryMedia, "cover");
             reducedMotion = m.reducedMotion !== false; compact = m.compact === true; artworkEnabled = m.artworkEnabled !== false;
         }
         rebuild();
@@ -115,11 +152,33 @@ FocusScope {
     Component.onCompleted: { restore(); forceActiveFocus(); }
     Component.onDestruction: { if (backend) save(); }
     function switchPage(next) {
+        // Browsing the top tabs must not move focus into their page content.
+        var keepTabFocus = zone === "nav";
         page = (next + 4) % 4;
         gameIndex = 0; filterGames("");
-        zone = "nav"; save();
+        zone = !modernLayout || keepTabFocus ? "nav"
+            : page === 0 ? "shelf" : page === 3 ? "settings" : "grid";
+        save();
     }
-    function enterContent() { zone = page === 0 ? (currentGame ? "hero" : "shelf") : page === 3 ? "settings" : "filters"; }
+    function enterContent() {
+        if (page === 1 || page === 2) {
+            toolbarIndex = 0;
+            zone = "filters";
+            return;
+        }
+        zone = page === 3 ? "settings" : modernLayout ? "shelf" : currentGame ? "hero" : "shelf";
+    }
+    function setLayout(next) {
+        layoutMode = next === "classic" || next === "shelf" ? next : "console";
+        homeIndex = Math.max(0, Math.min(homeIndex, modernLayout ? homeGames.length : Math.max(0, homeGames.length - 1)));
+        if (page === 0) { zone = "shelf"; heroAction = 0; }
+        save();
+    }
+    function activateShortcut() {
+        if (shortcutIndex === 2) { openSearch(); return; }
+        switchPage(shortcutIndex === 0 ? 1 : shortcutIndex === 1 ? 2 : 3);
+        enterContent();
+    }
     function showNotice(message) { notice = message; noticeTimer.restart(); }
     function launch(game) {
         if (!game || launching) return;
@@ -127,9 +186,49 @@ FocusScope {
         save(); launching = true; launchGuard.restart();
         game.launch(); // Existing Pegasus metadata owns the zamanctl launch command.
     }
+    function managementTarget(game) {
+        if (!game) return null;
+        if (game.collections) {
+            for (var i = 0; i < game.collections.count; ++i) {
+                var collection = game.collections.get(i);
+                var name = String(collection.shortName || "").toLowerCase();
+                if (name === "native") return {kind: "dukkan"};
+                if (name === "steam") return {kind: "steam"};
+            }
+        }
+        if (game.missing || !game.files) return null;
+        var paths = [];
+        for (var j = 0; j < game.files.count; ++j) {
+            var file = game.files.get(j);
+            var path = String(file ? file.path : "");
+            if (path.indexOf(managedRomPrefix) === 0 && paths.indexOf(path) < 0) paths.push(path);
+        }
+        if (!paths.length) return null;
+        return {kind: "rom", paths: paths};
+    }
+    function openMenuRequest(payload, errorMessage) {
+        if (!payload || launching) return false;
+        var request = Object.assign({key: gameManagementKey}, payload);
+        var url = "zaman-manage-game://game?request=" + encodeURIComponent(JSON.stringify(request));
+        if (Qt.openUrlExternally(url)) {
+            save();
+            return true;
+        }
+        showNotice(errorMessage);
+        return false;
+    }
+    function manageDetailGame() {
+        if (openMenuRequest(detailManagement, "Could not open Zaman game management.")) modal = "";
+    }
+    function moveDetailGame() {
+        if (!detailCanMove) return;
+        var url = "zaman-storage://move?paths=" + encodeURIComponent(JSON.stringify(storageInfo.paths));
+        if (Qt.openUrlExternally(url)) { save(); modal = ""; }
+        else showNotice("Could not open the storage destination chooser.");
+    }
     function showDetails(game) {
         if (!game) return;
-        detailGame = game; detailAction = 0; descriptionScroll.contentY = 0; modal = "details";
+        detailGame = game; detailAction = 0; detailOptionsOpen = false; detailOptionIndex = 0; gameDetailsPage.resetDescription(); modal = "details";
     }
     function favorite(game) {
         if (!game) return;
@@ -189,34 +288,70 @@ FocusScope {
         else if (toolbarIndex === 1) { sortMode = 1 - sortMode; filterGames(Library.identity(currentGame)); save(); }
         else openSearch();
     }
+    function activatePreference(index) {
+        if (index < displayPreferenceCount) changeSetting(index);
+        else {
+            var tool = libraryTools[index - displayPreferenceCount];
+            if (tool) openMenuRequest({kind: tool.kind}, "Could not open " + tool.label + ".");
+        }
+    }
     function changeSetting(index) {
-        if (index === 0) reducedMotion = !reducedMotion;
-        else if (index === 1) compact = !compact;
-        else artworkEnabled = !artworkEnabled;
+        if (index === 0) { setLayout(layoutMode === "classic" ? "console" : layoutMode === "console" ? "shelf" : "classic"); return; }
+        else if (index === 1) reducedMotion = !reducedMotion;
+        else if (index === 2) compact = !compact;
+        else if (index === 3) artworkEnabled = !artworkEnabled;
+        else if (index === 4) homeMediaStyle = Library.nextMediaStyle(homeMediaStyle);
+        else if (index === 5) libraryMediaStyle = Library.nextMediaStyle(libraryMediaStyle);
+        else return;
         save();
+    }
+    function activateDetailAction() {
+        if (detailOptionsOpen) {
+            var option = detailOptions[detailOptionIndex];
+            if (!option) return;
+            if (option.kind === "move") moveDetailGame();
+            else if (option.kind === "manage") manageDetailGame();
+        } else if (detailAction === 0) launch(detailGame);
+        else if (detailAction === 1) favorite(detailGame);
+        else if (detailAction === 2 && detailOptions.length) {
+            detailOptionIndex = 0; detailOptionsOpen = true;
+        }
     }
     function accept() {
         if (modal === "search") typeKey(keyboardIndex);
         else if (modal === "collections") chooseCollection(pickerIndex);
-        else if (modal === "details") {
-            if (detailAction === 0) launch(detailGame);
-            else if (detailAction === 1) favorite(detailGame);
-            else modal = "";
-        }
+        else if (modal === "details") activateDetailAction();
+        else if (shelfLayout && page === 0 && zone === "shortcuts") activateShortcut();
+        else if (modernLayout && page === 0 && (zone === "shelf" || zone === "hero") && !currentGame) { switchPage(1); enterContent(); }
         else if (zone === "nav") enterContent();
         else if (zone === "hero") {
             if (heroAction === 0) launch(currentGame);
             else showDetails(currentGame);
         }
         else if (zone === "filters") activateToolbar();
-        else if (zone === "settings") changeSetting(settingIndex);
+        else if (zone === "settings") activatePreference(settingIndex);
         else launch(currentGame);
     }
     function cancel() {
-        if (modal === "search") applySearch();
+        if (modal === "details" && detailOptionsOpen) { detailOptionsOpen = false; detailAction = 2; }
+        else if (modal === "search") applySearch();
         else if (modal) modal = "";
+        else if (shelfLayout && page === 0 && zone === "shortcuts") zone = "shelf";
         else if (zone !== "nav") zone = "nav";
         else if (page !== 0) switchPage(0);
+    }
+    function movePreference(dx, dy) {
+        var inTools = settingIndex >= displayPreferenceCount;
+        var row = inTools ? settingIndex - displayPreferenceCount : settingIndex;
+        if (dx > 0 && !inTools && libraryTools.length)
+            settingIndex = displayPreferenceCount + Math.min(row, libraryTools.length - 1);
+        else if (dx < 0 && inTools)
+            settingIndex = Math.min(row, displayPreferenceCount - 1);
+        else if (dy < 0 && row === 0)
+            zone = "nav";
+        else if (dy)
+            settingIndex = (inTools ? displayPreferenceCount : 0)
+                + Math.max(0, Math.min(inTools ? libraryTools.length - 1 : displayPreferenceCount - 1, row + dy));
     }
     function move(dx, dy) {
         if (modal === "search") {
@@ -229,19 +364,37 @@ FocusScope {
             pickerIndex = Math.max(0, Math.min(collections.length, pickerIndex + dy));
             picker.positionViewAtIndex(pickerIndex, ListView.Contain);
         } else if (modal === "details") {
-            detailAction = Math.max(0, Math.min(2, detailAction + dx));
-            if (dy) descriptionScroll.contentY = Math.max(0, Math.min(Math.max(0, descriptionScroll.contentHeight - descriptionScroll.height), descriptionScroll.contentY + dy * 100));
+            if (detailOptionsOpen) detailOptionIndex = Math.max(0, Math.min(detailOptions.length - 1, detailOptionIndex + dy));
+            else {
+                detailAction = Math.max(0, Math.min(detailActionMax, detailAction + dx));
+                if (dy) gameDetailsPage.scrollDescription(dy);
+            }
         } else if (zone === "nav") {
             if (dx) switchPage(page + dx);
             if (dy > 0) enterContent();
+        } else if (zone === "shortcuts" && shelfLayout) {
+            shortcutIndex = Math.max(0, Math.min(3, shortcutIndex + dx));
+            if (dy < 0) zone = "shelf";
         } else if (zone === "shelf") {
-            if (dy < 0) zone = currentGame ? "hero" : "nav";
-            homeIndex = Math.max(0, Math.min(homeGames.length - 1, homeIndex + dx));
-            shelf.positionViewAtIndex(homeIndex, ListView.Contain);
+            if (shelfLayout) {
+                if (dy < 0) zone = "nav";
+                if (dy > 0) zone = "shortcuts";
+                homeIndex = Math.max(0, Math.min(homeGames.length, homeIndex + dx));
+                shelfHome.position(homeIndex);
+            } else if (consoleLayout) {
+                if (dy < 0) zone = "nav";
+                if (dy > 0) { zone = "hero"; heroAction = 0; }
+                homeIndex = Math.max(0, Math.min(homeGames.length, homeIndex + dx));
+                consoleHome.position(homeIndex);
+            } else {
+                if (dy < 0) zone = currentGame ? "hero" : "nav";
+                homeIndex = Math.max(0, Math.min(homeGames.length - 1, homeIndex + dx));
+                shelf.positionViewAtIndex(homeIndex, ListView.Contain);
+            }
         } else if (zone === "hero") {
-            heroAction = Math.max(0, Math.min(1, heroAction + dx));
-            if (dy < 0) zone = "nav";
-            if (dy > 0) zone = "shelf";
+            heroAction = Math.max(0, Math.min(currentGame ? 1 : 0, heroAction + dx));
+            if (dy < 0) zone = consoleLayout ? "shelf" : "nav";
+            if (dy > 0 && !consoleLayout) zone = "shelf";
         } else if (zone === "filters") {
             toolbarIndex = Math.max(0, Math.min(2, toolbarIndex + dx));
             if (dy < 0) zone = "nav";
@@ -253,9 +406,7 @@ FocusScope {
                 grid.positionViewAtIndex(gameIndex, GridView.Contain);
             }
         } else if (zone === "settings") {
-            if (dy < 0 && settingIndex === 0) zone = "nav";
-            else settingIndex = Math.max(0, Math.min(2, settingIndex + dy));
-            if (dx) changeSetting(settingIndex);
+            movePreference(dx, dy);
         }
     }
     Keys.onPressed: function(event) {
@@ -300,10 +451,28 @@ FocusScope {
         id: canvas
         width: shell.width / shell.unit; height: shell.height / shell.unit
         scale: shell.unit; transformOrigin: Item.TopLeft
-        Surface { x: 28; y: 26; width: parent.width - 56; height: 100; brand: palette }
-        BrandLogo { x: 76; y: 40; brand: palette }
-        Rectangle { x: 396; y: 48; width: 1; height: 55; color: palette.divider }
+        ConsoleHome {
+            id: consoleHome
+            anchors.fill: parent
+            visible: shell.consoleLayout && shell.page === 0
+            controller: shell; brand: palette
+        }
+        ShelfHome {
+            id: shelfHome
+            anchors.fill: parent
+            visible: shell.shelfLayout && shell.page === 0
+            controller: shell; brand: palette
+        }
+        ConsoleHeader {
+            width: parent.width
+            visible: shell.modernLayout
+            controller: shell; brand: palette
+        }
+        Surface { visible: !shell.modernLayout; x: 28; y: 26; width: parent.width - 56; height: 100; brand: palette }
+        BrandLogo { visible: !shell.modernLayout; x: 76; y: 40; brand: palette }
+        Rectangle { visible: !shell.modernLayout; x: 396; y: 48; width: 1; height: 55; color: palette.divider }
         Row {
+            visible: !shell.modernLayout
             x: 428; y: 44; spacing: 10
             Repeater {
                 model: ["Home", "Library", "Favorites", "Preferences"]
@@ -336,7 +505,7 @@ FocusScope {
         Item {
             id: home
             x: 76; y: 151; width: parent.width - 152; height: parent.height - 247
-            visible: shell.page === 0
+            visible: shell.page === 0 && !shell.modernLayout
             Surface {
                 id: hero
                 objectName: "heroPanel"
@@ -348,8 +517,9 @@ FocusScope {
                     objectName: "heroArtwork"
                     x: parent.width * (fitted ? 0.60 : 0.32); y: 12
                     width: parent.width * (fitted ? 0.38 : 0.68) - 12; height: parent.height - 24
-                    game: shell.currentGame; enabledArtwork: shell.artworkEnabled
-                    roles: ["background", "screenshot", "banner", "titlescreen", "steam", "logo", "boxFront", "poster", "tile"]
+                    game: shell.currentGame; enabledArtwork: shell.artworkEnabled && !shell.modernLayout && shell.page === 0
+                    roles: Library.mediaRoles(shell.homeMediaStyle, "home")
+                    minimumSceneWidth: 1280; minimumSceneHeight: 720
                 }
                 Rectangle {
                     anchors.fill: parent
@@ -388,7 +558,7 @@ FocusScope {
                         font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 64; fontSizeMode: Text.Fit; minimumPixelSize: 32
                         wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight; color: palette.ivory
                     }
-                    Text { width: parent.width; text: Library.collection(shell.currentGame).toUpperCase(); elide: Text.ElideRight; font.family: palette.mono; font.pixelSize: 17; color: palette.gold }
+                    Text { width: parent.width; text: "Category: " + Library.collection(shell.currentGame).toUpperCase(); elide: Text.ElideRight; font.family: palette.body; font.pixelSize: 17; color: palette.gold }
                     Text {
                         width: parent.width; height: 66
                         text: shell.currentGame ? (shell.currentGame.summary || shell.currentGame.description || Library.metadata(shell.currentGame)) : "Your games will appear here when they are added to Pegasus."
@@ -430,7 +600,7 @@ FocusScope {
                 boundsBehavior: Flickable.StopAtBounds
                 highlightMoveDuration: shell.reducedMotion ? 0 : 120
                 delegate: GameCard {
-                    brand: palette; reducedMotion: shell.reducedMotion; game: modelData; width: (home.width - 72) / 4; height: 258
+                    brand: palette; mediaStyle: shell.homeMediaStyle; mediaContext: "home"; artworkEnabled: !shell.modernLayout && shell.page === 0; reducedMotion: shell.reducedMotion; game: modelData; width: (home.width - 72) / 4; height: 258
                     selected: !shell.modal && shell.zone === "shelf" && index === shell.homeIndex
                     onChosen: { shell.homeIndex = index; shell.zone = "shelf"; shell.forceActiveFocus(); }
                     onOpened: shell.showDetails(modelData)
@@ -446,7 +616,7 @@ FocusScope {
             Text { anchors.right: parent.right; y: 26; text: shell.filteredGames.length + (shell.filteredGames.length === 1 ? " GAME" : " GAMES"); font.family: palette.mono; font.pixelSize: 16; color: palette.muted }
             Row {
                 y: 87; spacing: 16
-                ActionButton { brand: palette; width: (library.width - 32) * 0.36; label: shell.collectionName || "All systems"; selected: !shell.modal && shell.zone === "filters" && shell.toolbarIndex === 0; onActivated: { shell.toolbarIndex = 0; shell.openPicker(); } }
+                ActionButton { brand: palette; width: (library.width - 32) * 0.36; label: "Category: " + (shell.collectionName || "All"); selected: !shell.modal && shell.zone === "filters" && shell.toolbarIndex === 0; onActivated: { shell.toolbarIndex = 0; shell.openPicker(); } }
                 ActionButton { brand: palette; width: (library.width - 32) * 0.26; label: shell.sortMode === 0 ? "Sort: Title A–Z" : "Sort: Recently played"; selected: !shell.modal && shell.zone === "filters" && shell.toolbarIndex === 1; onActivated: { shell.toolbarIndex = 1; shell.activateToolbar(); } }
                 ActionButton { brand: palette; width: (library.width - 32) * 0.38; label: shell.query ? "Search: " + shell.query : "Search games"; selected: !shell.modal && shell.zone === "filters" && shell.toolbarIndex === 2; onActivated: shell.openSearch() }
             }
@@ -459,7 +629,7 @@ FocusScope {
                 boundsBehavior: Flickable.StopAtBounds
                 highlightMoveDuration: shell.reducedMotion ? 0 : 120
                 delegate: GameCard {
-                    brand: palette; reducedMotion: shell.reducedMotion; game: modelData; width: grid.cellWidth - 24; height: grid.cellHeight - 16
+                    brand: palette; mediaStyle: shell.libraryMediaStyle; mediaContext: "library"; artworkEnabled: shell.page === 1 || shell.page === 2; reducedMotion: shell.reducedMotion; game: modelData; width: grid.cellWidth - 24; height: grid.cellHeight - 16
                     selected: !shell.modal && shell.zone === "grid" && index === shell.gameIndex
                     onChosen: { shell.gameIndex = index; shell.zone = "grid"; shell.forceActiveFocus(); }
                     onOpened: shell.showDetails(modelData)
@@ -469,7 +639,7 @@ FocusScope {
                 visible: shell.filteredGames.length === 0
                 anchors.centerIn: parent; width: parent.width * 0.7; spacing: 20
                 Text { width: parent.width; text: shell.query ? "No matching games" : shell.page === 2 ? "Make room for your favorites" : "Your library starts here"; horizontalAlignment: Text.AlignHCenter; font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 42; color: palette.ivory }
-                Text { width: parent.width; text: shell.query || shell.collectionName ? "Try another search or choose All systems." : shell.page === 2 ? "Open a game's details and select Add favorite." : "Games and artwork appear here from your Pegasus library."; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; font.family: palette.body; font.pixelSize: 25; color: palette.muted }
+                Text { width: parent.width; text: shell.query || shell.collectionName ? "Try another search or choose Category: All." : shell.page === 2 ? "Open a game's details and select Add favorite." : "Games and artwork appear here from your Pegasus library."; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; font.family: palette.body; font.pixelSize: 25; color: palette.muted }
                 ActionButton { anchors.horizontalCenter: parent.horizontalCenter; brand: palette; width: 300; label: "Search and filters"; onActivated: { shell.zone = "filters"; shell.toolbarIndex = 0; } }
             }
         }
@@ -478,74 +648,105 @@ FocusScope {
             id: preferences
             x: 76; y: 169; width: parent.width - 152; height: parent.height - 260
             visible: shell.page === 3
-            Text { text: "Make yourself at home."; font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 42; color: palette.ivory }
-            Text { y: 90; text: "DISPLAY PREFERENCES"; font.family: palette.mono; font.pixelSize: 16; font.letterSpacing: 2; color: palette.gold }
-            Column {
-                y: 173; width: parent.width * 0.61; spacing: 20
-                Repeater {
-                    model: ["Motion", "Library density", "Featured artwork"]
-                    delegate: SelectionSurface {
-                        brand: palette
-                        selected: !shell.modal && shell.zone === "settings" && shell.settingIndex === index
-                        width: parent.width; height: 133
-                        Text { x: 28; y: 18; text: modelData; font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 29; color: shell.zone === "settings" && shell.settingIndex === index ? palette.selectedText : palette.text }
-                        Text { x: 29; y: 73; text: index === 0 ? "Focus transitions between games" : index === 1 ? "Games across each library row" : "Large game art on the home screen"; font.family: palette.body; font.pixelSize: 22; color: shell.zone === "settings" && shell.settingIndex === index ? palette.selectedDetail : palette.dim }
-                        Text { anchors.right: parent.right; anchors.rightMargin: 32; y: 25; text: index === 0 ? (shell.reducedMotion ? "Reduced" : "Standard") : index === 1 ? (shell.compact ? "5 columns" : "4 columns") : shell.artworkEnabled ? "On" : "Off"; font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 25; color: shell.zone === "settings" && shell.settingIndex === index ? palette.selectedText : palette.gold }
-                        MouseArea { anchors.fill: parent; onClicked: { shell.settingIndex = index; shell.zone = "settings"; shell.changeSetting(index); } }
+            readonly property real columnGap: 36
+            readonly property real columnWidth: (width - columnGap) / 2
+            readonly property real rowHeight: 88
+            readonly property real rowGap: 12
+
+            Text {
+                text: "Preferences"
+                font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 46
+                color: palette.ivory
+            }
+            Text {
+                y: 64; text: "Adjust the display or manage your game library."
+                font.family: palette.body; font.pixelSize: 24; color: palette.muted
+            }
+            Text {
+                y: 135; text: "DISPLAY PREFERENCES"
+                font.family: palette.mono; font.pixelSize: 18; font.letterSpacing: 2
+                color: palette.gold
+            }
+            Text {
+                x: preferences.columnWidth + preferences.columnGap
+                y: 135; text: "LIBRARY TOOLS"
+                font.family: palette.mono; font.pixelSize: 18; font.letterSpacing: 2
+                color: palette.gold
+            }
+            Repeater {
+                model: [
+                    {label: "Layout", detail: "Classic, Console or Shelf"},
+                    {label: "Motion", detail: "Focus transitions between games"},
+                    {label: "Library density", detail: "Games across each library row"},
+                    {label: "Featured artwork", detail: "Large game art on the home screen"},
+                    {label: "Home media", detail: "Featured art and recently played games"},
+                    {label: "Library media", detail: "Artwork in Library and Favorites"}
+                ].concat(shell.libraryTools)
+                delegate: SelectionSurface {
+                    id: preferenceCard
+                    readonly property bool tool: index >= shell.displayPreferenceCount
+                    x: tool ? preferences.columnWidth + preferences.columnGap : 0
+                    y: 176 + (tool ? index - shell.displayPreferenceCount : index) * (preferences.rowHeight + preferences.rowGap)
+                    width: preferences.columnWidth
+                    height: preferences.rowHeight
+                    brand: palette
+                    selected: !shell.modal && shell.zone === "settings" && shell.settingIndex === index
+
+                    Text {
+                        id: rowValue
+                        anchors.right: parent.right; anchors.rightMargin: 26
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: preferenceCard.tool ? "›"
+                            : index === 0 ? (shell.shelfLayout ? "Shelf" : shell.consoleLayout ? "Console" : "Classic")
+                            : index === 1 ? (shell.reducedMotion ? "Reduced" : "Standard")
+                            : index === 2 ? (shell.compact ? "5 columns" : "4 columns")
+                            : index === 3 ? (shell.artworkEnabled ? "On" : "Off")
+                            : Library.mediaLabel(index === 4 ? shell.homeMediaStyle : shell.libraryMediaStyle)
+                        font.family: palette.heading; font.weight: Font.DemiBold
+                        font.pixelSize: preferenceCard.tool ? 36 : 25
+                        color: preferenceCard.selected ? palette.selectedText : palette.gold
+                    }
+                    Column {
+                        anchors.left: parent.left; anchors.leftMargin: 28
+                        anchors.right: rowValue.left; anchors.rightMargin: 22
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6
+                        Text {
+                            width: parent.width; text: modelData.label; elide: Text.ElideRight
+                            font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 29
+                            color: preferenceCard.selected ? palette.selectedText : palette.text
+                        }
+                        Text {
+                            width: parent.width; text: modelData.detail; elide: Text.ElideRight
+                            font.family: palette.body; font.pixelSize: 22
+                            color: preferenceCard.selected ? palette.selectedDetail : palette.dim
+                        }
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: {
+                            shell.settingIndex = index;
+                            shell.zone = "settings";
+                            shell.activatePreference(index);
+                        }
                     }
                 }
             }
-            Rectangle { x: parent.width * 0.67; y: 173; width: 2; height: 380; color: palette.divider }
-            Column {
-                x: parent.width * 0.71; y: 182; width: parent.width * 0.28; spacing: 22
-                Text { width: parent.width; text: "Built to outlast\nits generation."; font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 42; color: palette.ivory }
-                Text { width: parent.width; text: "ZAMAN / KAWN ELECTRO"; font.family: palette.mono; font.pixelSize: 16; color: palette.gold }
-                Text { width: parent.width; text: "Your system menu remains available through the Guide button."; wrapMode: Text.WordWrap; font.family: palette.body; font.pixelSize: 24; color: palette.muted }
-            }
         }
 
-        Rectangle { x: 76; y: parent.height - 82; width: parent.width - 152; height: 1; color: palette.line }
+        Rectangle { visible: !shell.modernLayout; x: 76; y: parent.height - 82; width: parent.width - 152; height: 1; color: palette.line }
         NavigationLegend {
             x: 76; y: parent.height - 66
             brand: palette
             entries: Hints.forState(shell, "")
         }
-        Text { anchors.right: parent.right; anchors.rightMargin: 76; y: parent.height - 58; text: "KAWN ELECTRO"; font.family: palette.mono; font.pixelSize: 16; font.letterSpacing: 1; color: palette.caramel }
+        Text { visible: !shell.modernLayout; anchors.right: parent.right; anchors.rightMargin: 76; y: parent.height - 58; text: "KAWN ELECTRO"; font.family: palette.mono; font.pixelSize: 16; font.letterSpacing: 1; color: palette.caramel }
 
-        Rectangle {
-            id: details
-            anchors.fill: parent; visible: shell.modal === "details"; color: palette.ink
-            MouseArea { anchors.fill: parent } // Block pointer events reaching the library.
-            Surface { x: 28; y: 26; width: parent.width * 0.63 - 28; height: parent.height - 52; brand: palette }
-            
-            Text { x: 76; y: 42; text: "ZAMAN / GAME DETAILS"; font.family: palette.mono; font.pixelSize: 17; color: palette.gold }
-            Image {
-                x: parent.width * 0.67; y: 155; width: parent.width * 0.27; height: parent.height - 295
-                source: Library.asset(shell.detailGame, ["boxFront", "poster", "tile", "banner", "screenshot"])
-                sourceSize.width: 650; sourceSize.height: 950; asynchronous: true; fillMode: Image.PreserveAspectFit
-            }
-            Text { x: parent.width * 0.67; y: parent.height - 103; width: parent.width * 0.27; text: shell.detailGame ? "PLAYED " + Library.duration(shell.detailGame.playTime).toUpperCase() : ""; horizontalAlignment: Text.AlignHCenter; font.family: palette.mono; font.pixelSize: 17; color: palette.muted }
-            Column {
-                x: 76; y: 132; width: parent.width * 0.56; spacing: 20
-                Text { width: parent.width; text: Library.collection(shell.detailGame).toUpperCase(); elide: Text.ElideRight; font.family: palette.mono; font.pixelSize: 16; color: palette.caramel }
-                Text { width: parent.width; height: 173; text: shell.detailGame ? shell.detailGame.title : ""; font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 66; fontSizeMode: Text.Fit; minimumPixelSize: 32; maximumLineCount: 2; wrapMode: Text.WordWrap; elide: Text.ElideRight; color: palette.ivory }
-                Text { width: parent.width; text: Library.metadata(shell.detailGame); wrapMode: Text.WordWrap; font.family: palette.body; font.pixelSize: 23; color: palette.gold }
-                Text { width: parent.width; text: shell.detailGame ? shell.detailGame.developer || "" : ""; elide: Text.ElideRight; font.family: palette.mono; font.pixelSize: 16; color: palette.muted }
-                Flickable {
-                    id: descriptionScroll
-                    width: parent.width; height: canvas.height - 676
-                    clip: true; contentWidth: width; contentHeight: detailDescription.height
-                    boundsBehavior: Flickable.StopAtBounds
-                    Text { id: detailDescription; width: parent.width; text: shell.detailGame ? (shell.detailGame.description || shell.detailGame.summary || "No description is available for this game yet.") : ""; wrapMode: Text.WordWrap; font.family: palette.body; font.pixelSize: 25; lineHeight: 1.15; color: palette.ivory }
-                }
-            }
-            Row {
-                x: 76; y: parent.height - 195; spacing: 18
-                ActionButton { brand: palette; label: shell.launching ? "Launching…" : "Play game"; selected: shell.detailAction === 0; onActivated: shell.launch(shell.detailGame) }
-                ActionButton { brand: palette; width: 280; label: shell.detailGame && shell.detailGame.favorite ? "Remove favorite" : "Add favorite"; selected: shell.detailAction === 1; onActivated: shell.favorite(shell.detailGame) }
-                ActionButton { brand: palette; label: "Back"; selected: shell.detailAction === 2; onActivated: shell.modal = "" }
-            }
-            NavigationLegend { x: 76; y: parent.height - 72; brand: palette; entries: Hints.forState(shell, "details") }
+        GameDetails {
+            id: gameDetailsPage
+            anchors.fill: parent
+            visible: shell.modal === "details"
+            controller: shell; brand: palette; sourceLabel: storageInfo.label
         }
 
         Rectangle {
@@ -553,8 +754,8 @@ FocusScope {
             MouseArea { anchors.fill: parent }
             Surface { x: 28; y: 26; width: parent.width * 0.63 - 28; height: parent.height - 52; brand: palette }
             
-            Text { x: 76; y: 62; text: "Choose a system"; font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 42; color: palette.ivory }
-            Text { x: 78; y: 150; text: "YOUR COLLECTIONS"; font.family: palette.mono; font.pixelSize: 16; color: palette.gold }
+            Text { x: 76; y: 62; text: "Choose a category"; font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 42; color: palette.ivory }
+            Text { x: 78; y: 150; text: "YOUR CATEGORIES"; font.family: palette.body; font.pixelSize: 16; color: palette.gold }
             ListView {
                 id: picker
                 x: 76; y: 220; width: parent.width * 0.54; height: parent.height - 334; clip: true; spacing: 16
@@ -562,7 +763,7 @@ FocusScope {
                 delegate: SelectionSurface {
                     brand: palette; selected: index === shell.pickerIndex
                     width: picker.width; height: 98
-                    Text { x: 28; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 140; text: index === 0 ? "All systems" : shell.collections[index - 1].name; elide: Text.ElideRight; font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 29; color: index === shell.pickerIndex ? palette.selectedText : palette.text }
+                    Text { x: 28; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 140; text: index === 0 ? "All" : shell.collections[index - 1].name; elide: Text.ElideRight; font.family: palette.heading; font.weight: Font.DemiBold; font.pixelSize: 29; color: index === shell.pickerIndex ? palette.selectedText : palette.text }
                     Text { anchors.right: parent.right; anchors.rightMargin: 28; anchors.verticalCenter: parent.verticalCenter; text: index === 0 ? shell.games.length : shell.collections[index - 1].games.count; font.family: palette.mono; font.pixelSize: 22; color: index === shell.pickerIndex ? palette.selectedDetail : palette.gold }
                     MouseArea { anchors.fill: parent; onClicked: shell.chooseCollection(index) }
                 }

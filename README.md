@@ -11,8 +11,9 @@ The companion [system menu](https://github.com/citrineio/zaman-menu) handles
 settings and notifications; [sessiond](https://github.com/citrineio/zaman-sessiond)
 handles launching and returning from managed games.
 
-**Status:** prototype source checkpoint, version 0.2.3. The Sprint 4 feedback
-corrections are included; their on-device visual acceptance remains to be recorded.
+**Status:** version 0.3.0 — includes the Console, Shelf, and Classic layouts,
+full-screen Game Details with Options drawer and storage info, and Home/Library
+media preferences.
 The theme is designed for Zaman, while ordinary game browsing uses Pegasus's
 metadata and configured input mappings.
 
@@ -20,12 +21,12 @@ metadata and configured input mappings.
 
 | Screen | What is available |
 | --- | --- |
-| Home | Featured selected game, Play/Details actions, and up to 20 recently played games; alphabetical games for a fresh library |
+| Home | Three switchable layouts (`Console`, `Shelf`, `Classic`): Console full-bleed backdrop + tile strip, Shelf plain charcoal row + Library/Favorites/Search/Preferences shortcuts, or Classic featured hero + recent rail |
 | Library | All games, collection filter, title/recent sort, title search, four- or five-column grid |
 | Favorites | The same browsing tools restricted to favorite games |
-| Game details | Description, artwork, metadata, play time, Play and favorite toggle |
+| Game details | Full-screen layout with fitted cover, source/storage/playtime metadata, Play, Favorite toggle, and right-side Options drawer (Move to another storage, Delete ROM / Manage installation) |
 | Search | QWERTY lowercase/uppercase/symbol views, quick Delete, live match count and physical typing |
-| Preferences | Reduced/standard navigation motion, grid density and featured artwork toggle |
+| Preferences | Layout (`Console` / `Shelf` / `Classic`), navigation motion, grid density, featured artwork toggle, Home media and Library media style pickers, plus Transfer Games and Artwork Lookup shortcuts |
 
 The theme remembers preferences and selected game identity through Pegasus memory.
 Game artwork is loaded asynchronously. Failed images fall through to other roles;
